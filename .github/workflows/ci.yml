@@ -1,0 +1,60 @@
+name: CI
+
+# Minimum pipeline from the capstone brief: restore -> build (Release) -> test -> publish artifact.
+# Runs on every push and pull request; the workflow fails if any test fails.
+on:
+  push:
+    branches: [main, develop, "feature/**"]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore NuGet packages
+        run: dotnet restore EventManagement.sln
+
+      - name: Build (Release)
+        run: dotnet build EventManagement.sln --configuration Release --no-restore
+
+      - name: Run unit & integration tests (with coverage)
+        run: >
+          dotnet test EventManagement.sln --configuration Release --no-build
+          --logger "trx;LogFileName=test-results.trx"
+          --collect:"XPlat Code Coverage" --results-directory ./TestResults
+
+      - name: Upload test results & coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/**
+
+      - name: Publish API
+        if: github.event_name == 'push'
+        run: dotnet publish src/EventManagement.Api --configuration Release --no-build --output ./publish
+
+      - name: Upload build artifact
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-publish
+          path: ./publish
